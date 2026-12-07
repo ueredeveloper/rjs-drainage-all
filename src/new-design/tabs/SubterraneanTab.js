@@ -521,7 +521,7 @@ export default function SubterraneanTab({
                   },
                 }}
               >
-                <ToggleButton value="soft">Suave</ToggleButton>
+                <ToggleButton value="soft">Log suave</ToggleButton>
                 <ToggleButton value="lin">Linear</ToggleButton>
               </ToggleButtonGroup>
             </Box>
