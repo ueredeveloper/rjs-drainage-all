@@ -62,9 +62,12 @@ export function makeBarValuesPlugin(unit = '') {
       ctx.textAlign    = 'center';
       ctx.textBaseline = 'middle';
       meta.data.forEach((bar, i) => {
-        const value = data.datasets[0].data[i];
+        // _rawData guarda o valor real quando a altura da barra é transformada
+        const value = (data.datasets[0]._rawData ?? data.datasets[0].data)[i];
         if (!value) return;
-        const midY = (bar.y + bar.base) / 2;
+        // em barras muito baixas, sobe o texto para não cobrir o rótulo do eixo
+        const mid  = (bar.y + bar.base) / 2;
+        const midY = bar.y <= bar.base ? Math.min(mid, bar.base - 9) : mid;
         const text = ptFormatter(value, unit);
         const bc   = data.datasets[0].borderColor;
         const color = Array.isArray(bc) ? bc[i] : (bc ?? '#455a64');

@@ -48,7 +48,22 @@ const CHART_ITEMS = [
   { key: '_qUsuario',    label: 'Q Usuário',      color: '#6a1b9a' },
 ];
 
-function AvailChart({ avail, qUsuario, logScale }) {
+// Escala suave: a altura da barra é a raiz cúbica do valor. Destaca os valores
+// pequenos sem quase igualar as barras, como acontecia na escala logarítmica.
+// Eixo, rótulos e tooltip continuam mostrando o valor real.
+const toSoft   = v => Math.cbrt(Number(v) || 0);
+const fromSoft = v => v ** 3;
+
+const formatTick = v => {
+  const abs = Math.abs(v);
+  const { value, symbol } = PT_SUFFIXES.find(s => abs >= s.value) ?? PT_SUFFIXES.at(-1);
+  const n = (v / value).toFixed(1).replace('.', ',').replace(/,0$/, '');
+  return symbol ? `${n} ${symbol}` : n;
+};
+
+const SAMPLE_VALUES = [95000, 12400, 82600, 3800];
+
+function AvailChart({ avail, qUsuario, softScale }) {
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down('md'));
   const values = [
@@ -64,7 +79,8 @@ function AvailChart({ avail, qUsuario, logScale }) {
       data={{
         labels: CHART_ITEMS.map(c => abbr(c.label, isMobile)),
         datasets: [{
-          data: values,
+          data: softScale ? values.map(toSoft) : values,
+          _rawData: values,
           backgroundColor: CHART_ITEMS.map(c => `${c.color}33`),
           borderColor:     CHART_ITEMS.map(c => c.color),
           borderWidth: 1.5,
@@ -79,7 +95,7 @@ function AvailChart({ avail, qUsuario, logScale }) {
           legend: { display: false },
           tooltip: {
             callbacks: {
-              label: ctx => ` ${numberWithCommas(ctx.raw)} m³/ano`,
+              label: ctx => ` ${numberWithCommas(values[ctx.dataIndex])} m³/ano`,
             },
           },
         },
@@ -89,17 +105,11 @@ function AvailChart({ avail, qUsuario, logScale }) {
             grid: { display: false },
           },
           y: {
-            type: logScale ? 'logarithmic' : 'linear',
-            beginAtZero: !logScale,
-            min: logScale ? 0.1 : 0,
+            type: 'linear',
+            min: 0,
             ticks: {
               font: { size: 9 }, color: '#78909c',
-              callback: v => {
-                const abs = Math.abs(v);
-                const { value, symbol } = PT_SUFFIXES.find(s => abs >= s.value) ?? PT_SUFFIXES.at(-1);
-                const n = (v / value).toFixed(1).replace('.', ',').replace(/,0$/, '');
-                return symbol ? `${n} ${symbol}` : n;
-              },
+              callback: v => formatTick(softScale ? fromSoft(v) : v),
             },
             grid: { color: '#f0f0f0' },
           },
@@ -126,7 +136,7 @@ export default function SubterraneanTab({
   const [selUser, setSelUser]           = useState(null);
   const [dialogOpen, setDialogOpen]     = useState(false);
   const [openConverter, setOpenConverter] = useState(false);
-  const [logScale, setLogScale]         = useState(true);
+  const [softScale, setSoftScale]       = useState(true);
 
   // Disponibilidade com usuário somado (reativo a qUsuario e rawAvail)
   const avail = useMemo(() => {
@@ -437,7 +447,8 @@ export default function SubterraneanTab({
                 data={{
                   labels: CHART_ITEMS.map(c => abbr(c.label, isMobile)),
                   datasets: [{
-                    data: [95000, 12400, 82600, 3800],
+                    data: SAMPLE_VALUES.map(toSoft),
+                    _rawData: SAMPLE_VALUES,
                     backgroundColor: CHART_ITEMS.map(c => `${c.color}55`),
                     borderColor:     CHART_ITEMS.map(c => c.color),
                     borderWidth: 1.5,
@@ -453,15 +464,10 @@ export default function SubterraneanTab({
                   scales: {
                     x: { ticks: { font: { size: 10 }, color: '#90a4ae' }, grid: { display: false } },
                     y: {
-                      type: 'logarithmic', min: 0.1,
+                      type: 'linear', min: 0,
                       ticks: {
                         font: { size: 9 }, color: '#90a4ae',
-                        callback: v => {
-                          const abs = Math.abs(v);
-                          const { value, symbol } = PT_SUFFIXES.find(s => abs >= s.value) ?? PT_SUFFIXES.at(-1);
-                          const n = (v / value).toFixed(1).replace('.', ',').replace(/,0$/, '');
-                          return symbol ? `${n} ${symbol}` : n;
-                        },
+                        callback: v => formatTick(fromSoft(v)),
                       },
                       grid: { color: '#f0f0f0' },
                     },
@@ -501,10 +507,10 @@ export default function SubterraneanTab({
             </Paper>
 
             <Box id="nd-sub-avail-chart" sx={{ position: 'relative', height: 140 }}>
-              <AvailChart avail={avail} qUsuario={qUsuario} logScale={logScale} />
+              <AvailChart avail={avail} qUsuario={qUsuario} softScale={softScale} />
               <ToggleButtonGroup
-                value={logScale ? 'log' : 'lin'} exclusive size="small"
-                onChange={(_, v) => v && setLogScale(v === 'log')}
+                value={softScale ? 'soft' : 'lin'} exclusive size="small"
+                onChange={(_, v) => v && setSoftScale(v === 'soft')}
                 sx={{
                   position: 'absolute', bottom: 4, right: 4, zIndex: 10,
                   bgcolor: 'rgba(255,255,255,0.88)', borderRadius: 1,
@@ -515,7 +521,7 @@ export default function SubterraneanTab({
                   },
                 }}
               >
-                <ToggleButton value="log">Log</ToggleButton>
+                <ToggleButton value="soft">Suave</ToggleButton>
                 <ToggleButton value="lin">Linear</ToggleButton>
               </ToggleButtonGroup>
             </Box>
