@@ -3,6 +3,7 @@ import packageJson from '../../package.json';
 import { Box, Typography, Tabs, Tab, Chip, Stack, Divider, IconButton, Button, Tooltip, useMediaQuery, useTheme } from '@mui/material';
 import WaterIcon from '@mui/icons-material/Water';
 import SettingsIcon from '@mui/icons-material/Settings';
+import FormatColorResetIcon from '@mui/icons-material/FormatColorReset';
 import AccountCircleIcon from '@mui/icons-material/AccountCircle';
 import FullscreenIcon from '@mui/icons-material/Fullscreen';
 import FullscreenExitIcon from '@mui/icons-material/FullscreenExit';
@@ -30,6 +31,7 @@ import SettingsPanel, {
   DEFAULT_MAP_PROVIDER,
 } from './components/SettingsPanel';
 import { FontSizeProvider } from './FontSizeProvider';
+import ExpiredGrantsPanel from './components/ExpiredGrantsPanel';
 
 const GMAPS_API_KEY = 'AIzaSyDELUXEV5kZ2MNn47NVRgCcDX-96Vtyj0w';
 
@@ -77,6 +79,7 @@ export default function NewDesign() {
   const [persistedLayerState, setPersistedLayerState] = useState(null);
   const [clearShapesTrigger, setClearShapesTrigger] = useState(0);
   const [settingsOpen, setSettingsOpen]       = useState(false);
+  const [expiredGrantsOpen, setExpiredGrantsOpen] = useState(false);
   const [mapExpanded, setMapExpanded]         = useState(false);
   const [mapWidthPct, setMapWidthPct]         = useState(25);
   const [isResizingMap, setIsResizingMap]     = useState(false);
@@ -595,6 +598,20 @@ export default function NewDesign() {
             {userLabel ?? 'Login'}
           </Button>
         </Tooltip>
+        <Tooltip title="Outorgas vencidas">
+          <IconButton
+            onClick={() => setExpiredGrantsOpen(true)}
+            size="small"
+            aria-label="Abrir outorgas vencidas"
+            sx={{
+              color: '#90e0ef',
+              ml: 0.5,
+              '&:hover': { bgcolor: 'rgba(72, 202, 228, 0.15)', color: '#fff' },
+            }}
+          >
+            <FormatColorResetIcon sx={{ fontSize: 20 }} />
+          </IconButton>
+        </Tooltip>
         <IconButton
           onClick={() => setSettingsOpen(true)}
           size="small"
@@ -874,6 +891,10 @@ export default function NewDesign() {
         onFontSizeChange={setFontSize}
         mapProvider={mapProvider}
         onMapProviderChange={setMapProvider}
+      />
+      <ExpiredGrantsPanel
+        open={expiredGrantsOpen}
+        onClose={() => setExpiredGrantsOpen(false)}
       />
       <LoginDialog />
     </Box>
