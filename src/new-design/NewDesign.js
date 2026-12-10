@@ -32,6 +32,9 @@ import SettingsPanel, {
 } from './components/SettingsPanel';
 import { FontSizeProvider } from './FontSizeProvider';
 import ExpiredGrantsPanel from './components/ExpiredGrantsPanel';
+import RestrictionAreaAlert from './components/RestrictionAreaAlert';
+import { findRestrictionAreasByPoint } from '../services/restriction-areas';
+import { getAuthHeaders } from '../services/auth/headers';
 
 const GMAPS_API_KEY = 'AIzaSyDELUXEV5kZ2MNn47NVRgCcDX-96Vtyj0w';
 
@@ -95,6 +98,9 @@ export default function NewDesign() {
   const addMarkerAtRef                        = useRef(null);
   userMarkerRef.current     = userMarker;
   activeMarkerIdRef.current = activeMarkerMeta.id;
+  // Áreas de restrição da última coordenada verificada; "key" é a coordenada
+  // (6 casas) a que o resultado pertence, para nunca mostrar alerta de outro ponto.
+  const [restriction, setRestriction]         = useState({ key: null, areas: [] });
   const [removeShapeTrigger, setRemoveShapeTrigger] = useState(null);
   const [lastDrawnPageId, setLastDrawnPageId] = useState(null);
   const [fontSize, setFontSize]               = useState(() => {
@@ -280,6 +286,42 @@ export default function NewDesign() {
     // sem reescrever os inputs: o usuário pode estar digitando
     if (!isNaN(latN) && !isNaN(lngN)) placeMarkerFromInputs({ lat: latN, lng: lngN }, false);
   }, [lat, lng, placeMarkerFromInputs]);
+
+  /**
+   * Verifica se a coordenada atual (lat/lng compartilhados por todas as abas)
+   * está em área de restrição. Roda sozinha a cada mudança de coordenada
+   * — busca, conversor, clique no mapa, marcador arrastado, interferência —,
+   * com espera de 500 ms para não disparar a cada tecla digitada.
+   * Apenas informa: não interfere nas buscas e cálculos das abas.
+   */
+  useEffect(() => {
+    const latN = parseFloat(lat);
+    const lngN = parseFloat(lng);
+    if (isNaN(latN) || isNaN(lngN) || Math.abs(latN) > 90 || Math.abs(lngN) > 180) return;
+    // Sem sessão, a chamada daria 401 e mandaria o usuário para o login
+    if (!getAuthHeaders().Authorization) return;
+
+    const key = `${latN.toFixed(6)},${lngN.toFixed(6)}`;
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      try {
+        const result = await findRestrictionAreasByPoint(latN, lngN);
+        if (!cancelled) setRestriction({ key, areas: result?.areas ?? [] });
+      } catch (err) {
+        // Falha na verificação não deve atrapalhar o uso: só registra
+        console.warn('[área de restrição]', err);
+      }
+    }, 500);
+
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [lat, lng]);
+
+  const restrictionKey = (() => {
+    const latN = parseFloat(lat);
+    const lngN = parseFloat(lng);
+    return isNaN(latN) || isNaN(lngN) ? null : `${latN.toFixed(6)},${lngN.toFixed(6)}`;
+  })();
+  const restrictionAreas = restriction.key === restrictionKey ? restriction.areas : [];
 
   const handleApplyCoordinates = useCallback(({ lat: latN, lng: lngN, info }) => {
     setLatLngSkippingMarker(String(latN.toFixed(7)), String(lngN.toFixed(7)));
@@ -804,6 +846,9 @@ export default function NewDesign() {
               ))}
             </Tabs>
           </Box>
+
+          {/* Aviso de área de restrição — visível em todas as abas, não bloqueia nada */}
+          <RestrictionAreaAlert areas={restrictionAreas} />
 
           {/* Conteúdo das abas — todos mantidos montados para preservar estado */}
           <Box sx={{ display: tabIndex === 0 ? 'flex' : 'none', flex: 1, flexDirection: 'column', overflow: 'hidden' }}>

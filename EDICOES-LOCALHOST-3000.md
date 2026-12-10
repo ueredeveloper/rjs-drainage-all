@@ -47,5 +47,6 @@ Ela tem restrição de referenciadores HTTP no Google Cloud Console, então o ma
 
 - [ ] Edições testadas em `http://localhost:3000`
 - [ ] `http://localhost:3000/*` **removido** da chave de API no Google Cloud Console
+- [ ] Nenhum serviço em `src/services` apontando para `localhost`. Em especial, `src/services/restriction-areas/index.js` deve voltar para a URL do Azure (ver `TESTE-AREAS-RESTRICAO.md`)
 - [ ] Alterações registradas em `revisions.md`
 - [ ] `git push`

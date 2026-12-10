@@ -8,6 +8,7 @@ import {
   fetchSuplySystemByPosition,
 } from '../services/connection';
 import { convertGeometryToGmaps, getPolygonEsriCentroid } from '../tools';
+import { listRestrictionAreas } from '../services/restriction-areas';
 
 
 const LAYER_GROUPS = [
@@ -24,6 +25,12 @@ const LAYER_GROUPS = [
     layers: [
       { id: 'hidrogeo_fraturado', label: 'Fraturado', color: '#6a1b9a' },
       { id: 'hidrogeo_poroso',    label: 'Poroso',    color: '#f57f17' },
+    ],
+  },
+  {
+    group: 'Restrições',
+    layers: [
+      { id: 'areas_restricao', label: 'Áreas de Restrição', color: '#d32f2f' },
     ],
   },
   {
@@ -76,6 +83,7 @@ const LAYER_FIELD_CONFIG = {
   hidrogeo_fraturado:     { bold: new Set(['sistema', 'subsistema', 'cod_plan']) },
   hidrogeo_poroso:        { bold: new Set(['sistema', 'cod_plan']) },
   rios_df:                { bold: new Set(['nome', 'noriocor', 'norioprinci', 'nome_rio']) },
+  areas_restricao:        { bold: new Set(['Processo', 'Tipo de restrição', 'Atividade restrita']), limit: 12 },
 };
 
 const METERS_OPTIONS = [200, 500, 1000, 3000, 5000];
@@ -317,7 +325,87 @@ function keywordResultsToGeoJSON(results) {
   };
 }
 
+/**
+ * Gera o anel de um círculo geodésico (lon/lat) a partir do centro e do raio.
+ * google.maps.Data e L.geoJSON não têm círculo, então ele vira um polígono.
+ * @param {number} lat - Latitude do centro.
+ * @param {number} lng - Longitude do centro.
+ * @param {number} radiusM - Raio em metros.
+ * @param {number} [segments=64] - Número de lados do polígono.
+ * @returns {Array<[number, number]>} Anel fechado [[lng, lat], ...].
+ */
+function circleRing(lat, lng, radiusM, segments = 64) {
+  const R = 6371008.8;
+  const d = radiusM / R;
+  const lat1 = lat * Math.PI / 180;
+  const lng1 = lng * Math.PI / 180;
+  const ring = [];
+  for (let i = 0; i < segments; i++) {
+    const brng = (2 * Math.PI * i) / segments;
+    const lat2 = Math.asin(Math.sin(lat1) * Math.cos(d) + Math.cos(lat1) * Math.sin(d) * Math.cos(brng));
+    const lng2 = lng1 + Math.atan2(
+      Math.sin(brng) * Math.sin(d) * Math.cos(lat1),
+      Math.cos(d) - Math.sin(lat1) * Math.sin(lat2)
+    );
+    ring.push([lng2 * 180 / Math.PI, lat2 * 180 / Math.PI]);
+  }
+  ring.push(ring[0]);
+  return ring;
+}
+
+// "2022-02-15" → "15/02/2022" (sem passar por Date, para não deslocar o dia pelo fuso)
+function formatIsoDate(iso) {
+  if (!iso) return null;
+  const [y, m, d] = String(iso).slice(0, 10).split('-');
+  return d && m && y ? `${d}/${m}/${y}` : iso;
+}
+
+// Áreas de restrição (centro + raio) → GeoJSON com, para cada área, o círculo
+// (polígono) e o marcador do centro (ponto), com as mesmas properties: o clique
+// em qualquer um dos dois abre o mesmo popup. As chaves de properties são os
+// rótulos exibidos no popup. Ids em texto ("c0", "p0") porque o google.maps.Data
+// substitui feições com id repetido.
+async function fetchRestrictionAreasGeoJSON() {
+  const areas = await listRestrictionAreas();
+  return {
+    type: 'FeatureCollection',
+    features: (areas || []).flatMap((a, i) => {
+      const lat = Number(a.latitude);
+      const lng = Number(a.longitude);
+      const properties = {
+        'Processo':              a.numeroProcesso,
+        'Tipo de restrição':     a.tipoRestricao?.descricao,
+        'Atividade restrita':    a.atividadeRestrita?.descricao,
+        'Contaminante':          a.contaminante ?? 'Não se aplica',
+        'Órgão notificador':     a.origemNotificacao,
+        'Data da notificação':   formatIsoDate(a.dataNotificacao),
+        'Raio (m)':              Number(a.raio),
+        'Latitude':              a.latitude,
+        'Longitude':             a.longitude,
+        'Observação':            a.observacao,
+      };
+      return [
+        {
+          type: 'Feature',
+          id: `c${i}`,
+          properties,
+          geometry: { type: 'Polygon', coordinates: [circleRing(lat, lng, Number(a.raio))] },
+        },
+        {
+          type: 'Feature',
+          id: `p${i}`,
+          properties,
+          geometry: { type: 'Point', coordinates: [lng, lat] },
+        },
+      ];
+    }),
+  };
+}
+
 async function fetchLayerGeoJSON(id) {
+  if (id === 'areas_restricao') {
+    return fetchRestrictionAreasGeoJSON();
+  }
   if (id === 'regioes_administrativas') {
     const raw = await fetchAdministrativeRegions();
     return {
@@ -868,7 +956,12 @@ export default function LayerPanel({ map, mapType = 'gmaps', onFeatureSearch, on
       const fIdx   = typeof feature.getId() === 'number' ? feature.getId() : 0;
       const colors = colorCacheRef.current.get(id);
       const fColor = COLORED_LAYERS.has(id) ? (colors?.[fIdx] ?? getFeatureColor(fIdx)) : color;
-      return { strokeColor: fColor, strokeWeight: 2, strokeOpacity: 1, fillColor: fColor, fillOpacity: 0.30 };
+      const base   = { strokeColor: fColor, strokeWeight: 2, strokeOpacity: 1, fillColor: fColor, fillOpacity: 0.30 };
+      // Área de restrição: o ponto do centro vira um marcador redondo na cor da camada
+      if (id === 'areas_restricao') {
+        return { ...base, icon: { path: window.google.maps.SymbolPath.CIRCLE, scale: 6, fillColor: fColor, fillOpacity: 1, strokeColor: '#fff', strokeWeight: 2 } };
+      }
+      return base;
     };
 
     const leafletStyleFn = (feature) => {
@@ -880,6 +973,10 @@ export default function LayerPanel({ map, mapType = 'gmaps', onFeatureSearch, on
       const fIdx   = feature?.id ?? 0;
       const colors = colorCacheRef.current.get(id);
       const fColor = COLORED_LAYERS.has(id) ? (colors?.[fIdx] ?? getFeatureColor(fIdx)) : color;
+      // Área de restrição: o ponto do centro é um circleMarker na cor da camada
+      if (id === 'areas_restricao' && feature?.geometry?.type === 'Point') {
+        return { radius: 6, color: '#fff', weight: 2, opacity: 1, fillColor: fColor, fillOpacity: 1 };
+      }
       return { color: fColor, weight: 2, opacity: 1, fillColor: fColor, fillOpacity: 0.30 };
     };
 
@@ -903,6 +1000,9 @@ export default function LayerPanel({ map, mapType = 'gmaps', onFeatureSearch, on
 
         pendingShapeRef.current = shape;
 
+        // Área de restrição: círculo e marcador abrem o mesmo popup, sem botão de pesquisa
+        const isRestriction = id === 'areas_restricao';
+
         if (!infoWinRef.current) {
           infoWinRef.current = new window.google.maps.InfoWindow();
         }
@@ -910,7 +1010,7 @@ export default function LayerPanel({ map, mapType = 'gmaps', onFeatureSearch, on
           ? (props.pct_utilizada ?? null)
           : null;
         infoWinRef.current.setContent(
-          buildFeatureHtml(props, layerDef?.label ?? id, fColor, !!shape && !!onSearchRef.current, pctUtilizada, LAYER_FIELD_CONFIG[id]?.bold ?? null, LAYER_FIELD_CONFIG[id]?.order, LAYER_FIELD_CONFIG[id]?.limit)
+          buildFeatureHtml(props, layerDef?.label ?? id, fColor, !isRestriction && !!shape && !!onSearchRef.current, pctUtilizada, LAYER_FIELD_CONFIG[id]?.bold ?? null, LAYER_FIELD_CONFIG[id]?.order, LAYER_FIELD_CONFIG[id]?.limit)
         );
         infoWinRef.current.setPosition(event.latLng);
         infoWinRef.current.open(map);
@@ -920,6 +1020,10 @@ export default function LayerPanel({ map, mapType = 'gmaps', onFeatureSearch, on
       const L = (await import('leaflet')).default;
       dl = L.geoJSON(null, {
         style: leafletStyleFn,
+        // Área de restrição: ponto do centro como circleMarker (mesmo visual do gmaps)
+        pointToLayer: id === 'areas_restricao'
+          ? (feature, latlng) => L.circleMarker(latlng, leafletStyleFn(feature))
+          : undefined,
         onEachFeature: (feature, layer) => {
           layer.on('click', (e) => {
             if (isMarkerActiveRef.current?.(e.latlng)) { L.DomEvent.stopPropagation(e); return; }
@@ -931,12 +1035,16 @@ export default function LayerPanel({ map, mapType = 'gmaps', onFeatureSearch, on
             pendingShapeRef.current = shape;
 
             L.DomEvent.stopPropagation(e);
+
+            // Área de restrição: círculo e marcador abrem o mesmo popup, sem botão de pesquisa
+            const isRestriction = id === 'areas_restricao';
+
             const pctUtilizada = WATER_USE_LAYERS.has(id) && waterUseMapRef.current[id]
               ? (feature.properties?.pct_utilizada ?? null)
               : null;
             L.popup({ maxWidth: 300, closeButton: true })
               .setLatLng(e.latlng)
-              .setContent(buildFeatureHtml(feature.properties, layerDef?.label ?? id, fColor, !!shape && !!onSearchRef.current, pctUtilizada, LAYER_FIELD_CONFIG[id]?.bold ?? null, LAYER_FIELD_CONFIG[id]?.order, LAYER_FIELD_CONFIG[id]?.limit))
+              .setContent(buildFeatureHtml(feature.properties, layerDef?.label ?? id, fColor, !isRestriction && !!shape && !!onSearchRef.current, pctUtilizada, LAYER_FIELD_CONFIG[id]?.bold ?? null, LAYER_FIELD_CONFIG[id]?.order, LAYER_FIELD_CONFIG[id]?.limit))
               .openOn(map);
           });
         },
